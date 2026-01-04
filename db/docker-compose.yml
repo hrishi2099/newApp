@@ -1,0 +1,23 @@
+# db/docker-compose.yml
+
+version: '3'
+services:
+  db:
+    image: postgis/postgis
+    environment:
+      POSTGRES_USER: user
+      POSTGRES_PASSWORD: pass
+      POSTGRES_DB: landdetect
+    ports:
+      - "5432:5432"
+  api:
+    build: ../src
+    volumes:
+      - ../data:/data
+      - ../frontend:/frontend
+    depends_on:
+      - db
+    environment:
+      - DB_HOST=db
+    ports:
+      - "8000:8000"

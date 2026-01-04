@@ -1,0 +1,13 @@
+fastapi
+uvicorn
+sqlalchemy
+geoalchemy2
+psycopg2-binary
+sentinelsat
+rasterio
+numpy
+scikit-image
+shapely
+requests
+python-dotenv
+python-multipart

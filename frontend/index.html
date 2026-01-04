@@ -1,0 +1,362 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Land Disturbance Detection</title>
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <style>
+        body {
+            margin: 0;
+            font-family: Arial, sans-serif;
+            background: #f5f5f5;
+        }
+        .header {
+            background: #2c3e50;
+            color: white;
+            padding: 1rem;
+            text-align: center;
+        }
+        .container {
+            display: flex;
+            height: calc(100vh - 80px);
+        }
+        .sidebar {
+            width: 300px;
+            background: white;
+            padding: 1rem;
+            box-shadow: 2px 0 5px rgba(0,0,0,0.1);
+            overflow-y: auto;
+        }
+        .map-container {
+            flex: 1;
+            position: relative;
+        }
+        #map {
+            height: 100%;
+            width: 100%;
+        }
+        .control-group {
+            margin-bottom: 1rem;
+            padding: 1rem;
+            border: 1px solid #ddd;
+            border-radius: 5px;
+        }
+        .control-group h3 {
+            margin-top: 0;
+            color: #2c3e50;
+        }
+        .toggle-btn {
+            background: #3498db;
+            color: white;
+            border: none;
+            padding: 0.5rem 1rem;
+            border-radius: 3px;
+            cursor: pointer;
+            margin: 0.25rem;
+        }
+        .toggle-btn.active {
+            background: #e74c3c;
+        }
+        .legend {
+            background: white;
+            padding: 1rem;
+            border-radius: 5px;
+            margin-top: 1rem;
+        }
+        .legend-item {
+            display: flex;
+            align-items: center;
+            margin: 0.5rem 0;
+        }
+        .legend-color {
+            width: 20px;
+            height: 20px;
+            margin-right: 0.5rem;
+            border: 1px solid #ccc;
+        }
+        .status {
+            padding: 0.5rem;
+            margin: 0.5rem 0;
+            border-radius: 3px;
+            background: #ecf0f1;
+        }
+        .status.error {
+            background: #e74c3c;
+            color: white;
+        }
+        .status.success {
+            background: #2ecc71;
+            color: white;
+        }
+        .loading {
+            display: inline-block;
+            width: 20px;
+            height: 20px;
+            border: 3px solid #f3f3f3;
+            border-top: 3px solid #3498db;
+            border-radius: 50%;
+            animation: spin 1s linear infinite;
+        }
+        @keyframes spin {
+            0% { transform: rotate(0deg); }
+            100% { transform: rotate(360deg); }
+        }
+        .date-filter {
+            margin: 0.5rem 0;
+        }
+        .date-filter select {
+            width: 100%;
+            padding: 0.5rem;
+            border: 1px solid #ddd;
+            border-radius: 3px;
+        }
+    </style>
+</head>
+<body>
+    <div class="header">
+        <h1>Land Disturbance Detection System</h1>
+        <p>Real-time monitoring of land changes using satellite imagery</p>
+    </div>
+    
+    <div class="container">
+        <div class="sidebar">
+            <div class="control-group">
+                <h3>Layer Controls</h3>
+                <button class="toggle-btn active" id="roads-toggle">Show Roads</button>
+                <button class="toggle-btn active" id="holes-toggle">Show Excavations</button>
+                <button class="toggle-btn" id="refresh-btn">Refresh Data</button>
+                
+                <div class="date-filter">
+                    <label for="time-range">Time Range:</label>
+                    <select id="time-range">
+                        <option value="latest">Latest Only</option>
+                        <option value="7">Last 7 Days</option>
+                        <option value="30" selected>Last 30 Days</option>
+                        <option value="90">Last 90 Days</option>
+                    </select>
+                </div>
+            </div>
+            
+            <div class="control-group">
+                <h3>Detection Status</h3>
+                <div class="status" id="status">Loading...</div>
+            </div>
+            
+            <div class="legend">
+                <h3>Legend</h3>
+                <div class="legend-item">
+                    <div class="legend-color" style="background: #3498db;"></div>
+                    <span>New Roads Detected</span>
+                </div>
+                <div class="legend-item">
+                    <div class="legend-color" style="background: #e74c3c;"></div>
+                    <span>Excavations/Holes</span>
+                </div>
+                <div class="legend-item">
+                    <div class="legend-color" style="background: #2ecc71;"></div>
+                    <span>Vegetation Areas</span>
+                </div>
+            </div>
+            
+            <div class="control-group">
+                <h3>Statistics</h3>
+                <div id="stats">
+                    <p>Roads detected: <span id="road-count">0</span></p>
+                    <p>Excavations found: <span id="hole-count">0</span></p>
+                    <p>Last update: <span id="last-update">Never</span></p>
+                    <p>System status: <span id="system-status">Checking...</span></p>
+                </div>
+            </div>
+        </div>
+        
+        <div class="map-container">
+            <div id="map"></div>
+        </div>
+    </div>
+
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <script>
+        // Initialize map
+        const map = L.map('map').setView([18.52, 73.86], 12);
+        
+        // Add base layer
+        L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+            attribution: '© OpenStreetMap contributors'
+        }).addTo(map);
+        
+        // Layer groups for different features
+        let roadsLayer = L.layerGroup().addTo(map);
+        let holesLayer = L.layerGroup().addTo(map);
+        
+        // Control variables
+        let showRoads = true;
+        let showHoles = true;
+        let currentTimeRange = '30';
+        
+        // Status update function
+        function updateStatus(message, type = 'info') {
+            const statusEl = document.getElementById('status');
+            statusEl.textContent = message;
+            statusEl.className = 'status';
+            if (type === 'error') statusEl.classList.add('error');
+            if (type === 'success') statusEl.classList.add('success');
+        }
+        
+        // Check system health
+        function checkHealth() {
+            fetch('/health')
+                .then(r => r.json())
+                .then(data => {
+                    document.getElementById('system-status').textContent = 'Online';
+                })
+                .catch(err => {
+                    document.getElementById('system-status').textContent = 'Offline';
+                });
+        }
+        
+        // Get API endpoint based on time range
+        function getEndpoint(type) {
+            if (currentTimeRange === 'latest') {
+                return `/${type}/latest`;
+            } else {
+                return `/${type}/history?days=${currentTimeRange}`;
+            }
+        }
+        
+        // Load roads data
+        function loadRoads() {
+            updateStatus('Loading roads data...');
+            fetch(getEndpoint('roads'))
+                .then(r => {
+                    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+                    return r.json();
+                })
+                .then(geojson => {
+                    roadsLayer.clearLayers();
+                    if (geojson.features && geojson.features.length > 0) {
+                        L.geoJSON(geojson, {
+                            style: {
+                                color: '#3498db',
+                                weight: 3,
+                                opacity: 0.8
+                            },
+                            onEachFeature: function(feature, layer) {
+                                if (feature.properties) {
+                                    const timestamp = new Date(feature.properties.timestamp).toLocaleString();
+                                    layer.bindPopup(`
+                                        <strong>Road Detection #${feature.properties.id}</strong><br>
+                                        Detected: ${timestamp}<br>
+                                        Confidence: ${(feature.properties.score * 100).toFixed(1)}%<br>
+                                        <small>Type: ${feature.properties.type}</small>
+                                    `);
+                                }
+                            }
+                        }).addTo(roadsLayer);
+                        document.getElementById('road-count').textContent = geojson.count || geojson.features.length;
+                    } else {
+                        document.getElementById('road-count').textContent = '0';
+                    }
+                })
+                .catch(err => {
+                    console.error('Error loading roads:', err);
+                    updateStatus('Error loading roads data', 'error');
+                    document.getElementById('road-count').textContent = 'Error';
+                });
+        }
+        
+        // Load holes data
+        function loadHoles() {
+            updateStatus('Loading excavation data...');
+            fetch(getEndpoint('holes'))
+                .then(r => {
+                    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+                    return r.json();
+                })
+                .then(geojson => {
+                    holesLayer.clearLayers();
+                    if (geojson.features && geojson.features.length > 0) {
+                        L.geoJSON(geojson, {
+                            style: {
+                                color: '#e74c3c',
+                                fillColor: '#e74c3c',
+                                weight: 2,
+                                opacity: 0.8,
+                                fillOpacity: 0.4
+                            },
+                            onEachFeature: function(feature, layer) {
+                                if (feature.properties) {
+                                    const timestamp = new Date(feature.properties.timestamp).toLocaleString();
+                                    layer.bindPopup(`
+                                        <strong>Excavation Detected #${feature.properties.id}</strong><br>
+                                        Detected: ${timestamp}<br>
+                                        Confidence: ${(feature.properties.score * 100).toFixed(1)}%<br>
+                                        <small>Type: ${feature.properties.type}</small>
+                                    `);
+                                }
+                            }
+                        }).addTo(holesLayer);
+                        document.getElementById('hole-count').textContent = geojson.count || geojson.features.length;
+                    } else {
+                        document.getElementById('hole-count').textContent = '0';
+                    }
+                })
+                .catch(err => {
+                    console.error('Error loading holes:', err);
+                    updateStatus('Error loading excavation data', 'error');
+                    document.getElementById('hole-count').textContent = 'Error';
+                });
+        }
+        
+        // Load all data
+        function loadAllData() {
+            checkHealth();
+            loadRoads();
+            loadHoles();
+            document.getElementById('last-update').textContent = new Date().toLocaleString();
+            updateStatus('Data loaded successfully', 'success');
+        }
+        
+        // Toggle controls
+        document.getElementById('roads-toggle').addEventListener('click', function() {
+            showRoads = !showRoads;
+            if (showRoads) {
+                map.addLayer(roadsLayer);
+                this.classList.add('active');
+                this.textContent = 'Hide Roads';
+            } else {
+                map.removeLayer(roadsLayer);
+                this.classList.remove('active');
+                this.textContent = 'Show Roads';
+            }
+        });
+        
+        document.getElementById('holes-toggle').addEventListener('click', function() {
+            showHoles = !showHoles;
+            if (showHoles) {
+                map.addLayer(holesLayer);
+                this.classList.add('active');
+                this.textContent = 'Hide Excavations';
+            } else {
+                map.removeLayer(holesLayer);
+                this.classList.remove('active');
+                this.textContent = 'Show Excavations';
+            }
+        });
+        
+        document.getElementById('refresh-btn').addEventListener('click', loadAllData);
+        
+        // Time range filter
+        document.getElementById('time-range').addEventListener('change', function() {
+            currentTimeRange = this.value;
+            loadAllData();
+        });
+        
+        // Initial load
+        loadAllData();
+        
+        // Auto-refresh every 5 minutes
+        setInterval(loadAllData, 5 * 60 * 1000);
+    </script>
+</body>
+</html>
